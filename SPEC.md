@@ -286,9 +286,9 @@ direct_commit_to_user_branch=false
 Rules:
 
 - Always report findings.
-- Retry only if `retry_safe` is true and policy allows retry.
-- Retry is disabled by default and must not run before the controlled-actions spike enables it.
-- Create fix MRs only when policy explicitly allows it.
+- A failed-pipeline webhook can report findings but cannot retry a job or pipeline or create a fix MR.
+- A future retry entry point must require an explicit authenticated request, a `retry_safe` result, and project policy approval.
+- Create fix MRs only after an authenticated user requests the action and project policy allows it.
 - Prefer bot-owned fix branches over direct commits to developer branches.
 - Never merge automatically.
 - Fix MRs are same-project only in v1; forked MRs, protected branches, deleted source branches, or insufficient permissions must fall back to report-only behavior unless a later reviewed policy explicitly allows them.
@@ -301,13 +301,12 @@ For failed MR pipelines:
 2. Fetch failed jobs, traces, and MR diff.
 3. Post initial MR note with findings.
 4. Persist action audit record.
-5. Later, retry only if the controlled-actions stage is enabled, `retry_safe` is true, and policy allows retry.
-6. Later, if fix MR is allowed:
+5. When an authenticated user explicitly requests a fix MR and the policy allows it:
    - Create bot branch from the MR source branch head.
    - Commit proposed fix to the bot branch.
    - Create a fix MR targeting the original MR source branch.
    - Post fix MR link back to the original MR.
-7. Later, monitor follow-up pipeline and post result back to the original MR.
+6. Monitor the follow-up pipeline and post the result back to the original MR.
 
 ## Branch Pipeline Behavior
 
@@ -316,13 +315,7 @@ For failed branch pipelines without MR:
 1. Create or reuse issue titled `Pipeline failed on <ref> at <short_sha>`.
 2. Post triage analysis to the issue.
 3. Persist action audit record.
-4. Later, retry only if the controlled-actions stage is enabled, `retry_safe` is true, and policy allows retry.
-5. Later, if fix MR is allowed:
-   - Create bot branch from the failed SHA.
-   - Commit proposed fix.
-   - Create MR targeting the failed branch.
-   - Link MR from the issue.
-6. Later, monitor fix MR pipeline and update the issue.
+4. Leave retries and fix MRs outside the branch-issue webhook flow. The current manual fix action is limited to MR pipelines.
 
 ## Authentication And Authorization
 
@@ -583,8 +576,8 @@ Minimum test coverage:
 - Failed branch pipeline creates issue report target.
 - Duplicate pipeline event does not create duplicate GitLab reports.
 - Codex malformed output triggers visible fallback.
-- Action planner blocks fix MR when policy disallows it.
-- Retry action requires `retry_safe` to be true.
+- Failed-pipeline webhooks never retry or open fix MRs, even when project policy allows these actions.
+- Manual fix MR creation enforces project policy.
 - GitLab note/issue rendering includes hypothesis, evidence, confidence, action, and fallback reason when present.
 - GitLab note/issue rendering escapes or code-fences untrusted snippets, truncates oversized content, suppresses unsafe mentions/links where practical, and redacts secrets after Codex output.
 - Malformed payloads fail safely.

@@ -475,7 +475,7 @@ def test_later_fail_pipeline_event_reports_monitor_failure(tmp_path: Path) -> No
 
 
 # pylint: disable-next=too-many-locals
-def test_retry_gate_duplicate_and_job_hook_stay_idempotent(
+def test_webhook_recommendation_stays_report_only_and_idempotent(
     tmp_path: Path,
 ) -> None:
     settings = make_auth_settings()
@@ -558,17 +558,12 @@ def test_retry_gate_duplicate_and_job_hook_stay_idempotent(
     assert job_response.status_code == 204
     runs = store.list_triage_runs_for_project(connected_project.id)
     assert len(runs) == 1
-    assert runs[0].status == "actioned"
+    assert runs[0].status == "posted"
     assert runs[0].action_plan is not None
-    assert runs[0].action_plan.action == "retry_job"
-    assert runs[0].gitlab_note_ids == [9001, 9002]
-    assert retry_client.job_calls == [
-        {
-            "project_id": connected_project.gitlab_project_id,
-            "job_id": 4101,
-            "project_token": "project-token",
-        }
-    ]
+    assert runs[0].action_plan.action == "recommend_only"
+    assert "human action" in runs[0].action_plan.reason
+    assert runs[0].gitlab_note_ids == [9001]
+    assert not retry_client.job_calls
     action_logs = store.list_action_logs_for_run(runs[0].id)
     retry_logs = [
         action_log for action_log in action_logs if action_log.action == "retry_job"
@@ -576,11 +571,9 @@ def test_retry_gate_duplicate_and_job_hook_stay_idempotent(
     post_note_logs = [
         action_log for action_log in action_logs if action_log.action == "post_mr_note"
     ]
-    assert len(retry_logs) == 1
-    assert retry_logs[0].status == "completed"
-    assert retry_logs[0].external_id == "5001"
-    assert len(post_note_logs) == 2
-    assert len(note_client.calls) == 2
+    assert not retry_logs
+    assert len(post_note_logs) == 1
+    assert len(note_client.calls) == 1
 
 
 def test_failed_pipeline_marks_run_failed_when_context_build_fails(

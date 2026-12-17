@@ -686,7 +686,6 @@ class MockMrReporter:
 
         try:
             plan = await self._prepare_triage(
-                connected_project=connected_project,
                 triage_run=triage_run,
                 action="recommend_only",
                 reason="Spike 5.2 mock triage is report-only.",
@@ -751,20 +750,7 @@ class MockMrReporter:
         # Pylint does not infer return types from structural Protocols here.
         # pylint: disable-next=assignment-from-no-return
         posted_run = self.persistence_store.update_triage_run(posted_run)
-        actioned_run = self._apply_retry_action(
-            connected_project=connected_project,
-            triage_run=posted_run,
-            triage_result=plan.triage_result,
-            action_plan=plan.action_plan,
-            project_token=project_token,
-        )
-        return self._apply_fix_mr_action(
-            connected_project=connected_project,
-            triage_run=actioned_run,
-            triage_result=plan.triage_result,
-            action_plan=plan.action_plan,
-            project_token=project_token,
-        )
+        return posted_run
 
     # pylint: disable-next=too-many-return-statements,too-many-locals
     async def _report_branch_issue_for_run(
@@ -785,7 +771,6 @@ class MockMrReporter:
         if not _branch_issue_policy_allows(connected_project):
             try:
                 plan = await self._prepare_triage(
-                    connected_project=connected_project,
                     triage_run=triage_run,
                     action="recommend_only",
                     reason="Project policy blocks branch issue reporting.",
@@ -801,7 +786,6 @@ class MockMrReporter:
         failed_run_target = triage_run
         try:
             plan = await self._prepare_triage(
-                connected_project=connected_project,
                 triage_run=triage_run,
                 action="create_issue",
                 reason="Spike 5.3 branch issue reporting is report-only.",
@@ -884,20 +868,7 @@ class MockMrReporter:
         # Pylint does not infer return types from structural Protocols here.
         # pylint: disable-next=assignment-from-no-return
         posted_run = self.persistence_store.update_triage_run(posted_run)
-        actioned_run = self._apply_retry_action(
-            connected_project=connected_project,
-            triage_run=posted_run,
-            triage_result=plan.triage_result,
-            action_plan=plan.action_plan,
-            project_token=project_token,
-        )
-        return self._apply_fix_mr_action(
-            connected_project=connected_project,
-            triage_run=actioned_run,
-            triage_result=plan.triage_result,
-            action_plan=plan.action_plan,
-            project_token=project_token,
-        )
+        return posted_run
 
     def _record_policy_blocked_issue(self, triage_run: TriageRun) -> TriageRun:
         now = datetime.now(tz=timezone.utc)
@@ -924,7 +895,6 @@ class MockMrReporter:
     async def _prepare_triage(
         self,
         *,
-        connected_project: ConnectedProject,
         triage_run: TriageRun,
         action: Literal["recommend_only", "create_issue"],
         reason: str,
@@ -932,13 +902,11 @@ class MockMrReporter:
     ) -> MockTriagePlan:
         if self.triage_mode == PIPELINE_TRIAGE_MODE_CODEX:
             return await self._prepare_codex_triage(
-                connected_project=connected_project,
                 triage_run=triage_run,
                 action=action,
                 reason=reason,
             )
         return self._prepare_mock_triage(
-            connected_project=connected_project,
             triage_run=triage_run,
             action=action,
             reason=reason,
@@ -948,7 +916,6 @@ class MockMrReporter:
     async def _prepare_codex_triage(
         self,
         *,
-        connected_project: ConnectedProject,
         triage_run: TriageRun,
         action: Literal["recommend_only", "create_issue"],
         reason: str,
@@ -970,7 +937,6 @@ class MockMrReporter:
 
         triage_result = sanitize_triage_result(outcome.triage_result)
         action_plan = _plan_report_action(
-            connected_project=connected_project,
             triage_result=triage_result,
             default_action=action,
             default_reason=_real_mode_action_reason(
@@ -1001,7 +967,6 @@ class MockMrReporter:
     def _prepare_mock_triage(
         self,
         *,
-        connected_project: ConnectedProject,
         triage_run: TriageRun,
         action: Literal["recommend_only", "create_issue"],
         reason: str,
@@ -1014,7 +979,6 @@ class MockMrReporter:
         except ValidationError as exc:
             raise MockReportingError("Mock triage validation failed.") from exc
         action_plan = _plan_report_action(
-            connected_project=connected_project,
             triage_result=triage_result,
             default_action=action,
             default_reason=reason,
@@ -2307,51 +2271,29 @@ def bot_fix_mr_unavailable_reason(  # pylint: disable=too-many-return-statements
 
 def _plan_report_action(
     *,
-    connected_project: ConnectedProject,
     triage_result: TriageResult,
     default_action: Literal["recommend_only", "create_issue"],
     default_reason: str,
 ) -> ActionPlan:
-    blocked_reason = _retry_block_reason(
-        connected_project=connected_project,
-        triage_result=triage_result,
-    )
-    if triage_result.recommended_action in ("retry_job", "retry_pipeline"):
-        if blocked_reason is None:
-            return ActionPlan(
-                action=triage_result.recommended_action,
-                reason=(
-                    "Retry allowed by project policy because Codex marked the "
-                    "result retry_safe."
-                ),
-                requires_fixer_agent=False,
-            )
+    if triage_result.recommended_action in (
+        "retry_job",
+        "retry_pipeline",
+        "create_fix_mr",
+    ):
         if default_action == "recommend_only":
             return ActionPlan(
                 action="recommend_only",
-                reason=blocked_reason,
-                requires_fixer_agent=False,
-            )
-    fix_blocked_reason = _fix_mr_block_reason(
-        connected_project=connected_project,
-        triage_result=triage_result,
-    )
-    if triage_result.recommended_action == "create_fix_mr":
-        if fix_blocked_reason is None:
-            return ActionPlan(
-                action="create_fix_mr",
                 reason=(
-                    "Fix MR allowed by project policy; deterministic executor "
-                    "will create a bot branch and merge request."
+                    "Controlled GitLab mutation requires an explicit "
+                    "authenticated human action."
                 ),
-                requires_fixer_agent=True,
-            )
-        if default_action == "recommend_only":
-            return ActionPlan(
-                action="recommend_only",
-                reason=fix_blocked_reason,
                 requires_fixer_agent=False,
             )
+        return ActionPlan(
+            action=default_action,
+            reason=default_reason,
+            requires_fixer_agent=False,
+        )
     return ActionPlan(
         action=default_action,
         reason=default_reason,

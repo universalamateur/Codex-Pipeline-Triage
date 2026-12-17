@@ -473,18 +473,29 @@ def test_real_mode_reporter_uses_codex_adapter_and_posts_mr_note(
     assert "fix-key" not in note_body
 
 
+@pytest.mark.parametrize("recommend_retry", [False, True])
 def test_real_mode_reporter_uses_codex_for_branch_issue_note(
-    tmp_path: Path,
+    tmp_path: Path, recommend_retry: bool
 ) -> None:
     store, project, run = make_context_ready_branch_run(tmp_path)
     token_store = RecordingProjectTokenStore()
     token_store.tokens["secret-ref:1"] = "project-token"
     issue_client = RecordingIssueClient()
+    retry_client = RecordingRetryClient()
+    project = project.model_copy(
+        update={"action_policy": ProjectActionPolicy(auto_retry=True)}
+    )
     codex_adapter = RecordingCodexAdapter(
         outcome=CodexTriageOutcome(
             adapter_mode="codex",
             fallback_reason=None,
-            triage_result=unsafe_real_triage_result(),
+            triage_result=(
+                retry_triage_result(
+                    recommended_action="retry_pipeline", retry_safe=True
+                )
+                if recommend_retry
+                else unsafe_real_triage_result()
+            ),
         )
     )
 
@@ -493,10 +504,12 @@ def test_real_mode_reporter_uses_codex_for_branch_issue_note(
         issue_client=issue_client,
         token_store=token_store,
         persistence_store=store,
+        retry_client=retry_client,
         triage_mode=PIPELINE_TRIAGE_MODE_CODEX,
         codex_adapter=codex_adapter,
     ).report_for_run(connected_project=project, triage_run=run)
 
+    assert not retry_client.pipeline_calls
     assert codex_adapter.contexts == [run.context_json]
     assert reported_run.status == "posted"
     assert reported_run.adapter_mode == "codex"
@@ -541,7 +554,7 @@ def test_real_mode_missing_key_falls_back_visibly(tmp_path: Path) -> None:
     assert "project-token" not in note_body
 
 
-def test_reporter_retries_job_and_posts_action_note_when_policy_allows(
+def test_reporter_does_not_retry_job_from_webhook_when_policy_allows(
     tmp_path: Path,
 ) -> None:
     store, project, run = make_context_ready_mr_run(tmp_path)
@@ -572,35 +585,21 @@ def test_reporter_retries_job_and_posts_action_note_when_policy_allows(
         codex_adapter=codex_adapter,
     ).report_for_run(connected_project=retry_project, triage_run=run)
 
-    assert reported_run.status == "actioned"
+    assert reported_run.status == "posted"
     assert reported_run.action_plan is not None
-    assert reported_run.action_plan.action == "retry_job"
-    assert reported_run.gitlab_note_ids == [9001, 9002]
-    assert retry_client.job_calls == [
-        {
-            "project_id": project.gitlab_project_id,
-            "job_id": 4001,
-            "project_token": "project-token",
-        }
-    ]
+    assert reported_run.action_plan.action == "recommend_only"
+    assert "human action" in reported_run.action_plan.reason
+    assert reported_run.gitlab_note_ids == [9001]
+    assert not retry_client.job_calls
     assert not retry_client.pipeline_calls
-    assert len(note_client.calls) == 2
-    action_note = cast(str, note_client.calls[1]["body"])
-    assert "Codex Pipeline Triage Action" in action_note
-    assert "retry_job" in action_note
-    assert "completed" in action_note
-    assert "5001" in action_note
-    assert "project-token" not in action_note
+    assert len(note_client.calls) == 1
     action_logs = store.list_action_logs_for_run(run.id)
-    assert [action_log.action for action_log in action_logs].count("post_mr_note") == 2
-    retry_log = next(
-        action_log for action_log in action_logs if action_log.action == "retry_job"
-    )
-    assert retry_log.status == "completed"
-    assert retry_log.external_id == "5001"
+    assert [action_log.action for action_log in action_logs] == ["post_mr_note"]
 
 
-def test_reporter_retries_pipeline_when_policy_allows(tmp_path: Path) -> None:
+def test_reporter_does_not_retry_pipeline_from_webhook_when_policy_allows(
+    tmp_path: Path,
+) -> None:
     store, project, run = make_context_ready_mr_run(tmp_path)
     retry_project = project.model_copy(
         update={"action_policy": ProjectActionPolicy(auto_retry=True)}
@@ -628,17 +627,12 @@ def test_reporter_retries_pipeline_when_policy_allows(tmp_path: Path) -> None:
         codex_adapter=codex_adapter,
     ).report_for_run(connected_project=retry_project, triage_run=run)
 
-    assert reported_run.status == "actioned"
+    assert reported_run.status == "posted"
     assert reported_run.action_plan is not None
-    assert reported_run.action_plan.action == "retry_pipeline"
+    assert reported_run.action_plan.action == "recommend_only"
+    assert "human action" in reported_run.action_plan.reason
     assert not retry_client.job_calls
-    assert retry_client.pipeline_calls == [
-        {
-            "project_id": project.gitlab_project_id,
-            "pipeline_id": run.pipeline_id,
-            "project_token": "project-token",
-        }
-    ]
+    assert not retry_client.pipeline_calls
 
 
 def test_retry_blocked_when_retry_safe_false(tmp_path: Path) -> None:
@@ -658,18 +652,7 @@ def test_retry_blocked_when_retry_safe_false(tmp_path: Path) -> None:
     assert reported_run.action_plan.action == "recommend_only"
     assert not retry_client.job_calls
     action_logs = store.list_action_logs_for_run(run.id)
-    assert sorted(action_log.action for action_log in action_logs) == [
-        "post_mr_note",
-        "retry_job",
-    ]
-    retry_log = next(
-        action_log for action_log in action_logs if action_log.action == "retry_job"
-    )
-    assert retry_log.policy_decision == "blocked"
-    assert retry_log.status == "skipped"
-    assert retry_log.fallback_reason == (
-        "Retry blocked because Codex did not mark the result retry_safe."
-    )
+    assert [action_log.action for action_log in action_logs] == ["post_mr_note"]
 
 
 def test_retry_blocked_when_project_policy_is_recommend_only(tmp_path: Path) -> None:
@@ -694,14 +677,7 @@ def test_retry_blocked_when_project_policy_is_recommend_only(tmp_path: Path) -> 
     assert reported_run.action_plan.action == "recommend_only"
     assert not retry_client.job_calls
     action_logs = store.list_action_logs_for_run(run.id)
-    retry_log = next(
-        action_log for action_log in action_logs if action_log.action == "retry_job"
-    )
-    assert retry_log.policy_decision == "blocked"
-    assert retry_log.status == "skipped"
-    assert retry_log.fallback_reason == (
-        "Retry blocked because project policy is recommend-only."
-    )
+    assert [action_log.action for action_log in action_logs] == ["post_mr_note"]
 
 
 def test_retry_blocked_by_default_project_policy(tmp_path: Path) -> None:
@@ -719,18 +695,13 @@ def test_retry_blocked_by_default_project_policy(tmp_path: Path) -> None:
     assert reported_run.action_plan.action == "recommend_only"
     assert not retry_client.job_calls
     action_logs = store.list_action_logs_for_run(run.id)
-    retry_log = next(
-        action_log for action_log in action_logs if action_log.action == "retry_job"
-    )
-    assert retry_log.policy_decision == "blocked"
-    assert retry_log.status == "skipped"
-    assert retry_log.fallback_reason == (
-        "Retry blocked because project policy has auto_retry disabled."
-    )
+    assert [action_log.action for action_log in action_logs] == ["post_mr_note"]
 
 
 # pylint: disable-next=too-many-locals
-def test_reporter_creates_fix_mr_when_policy_allows(tmp_path: Path) -> None:
+def test_reporter_does_not_create_fix_mr_from_webhook_when_policy_allows(
+    tmp_path: Path,
+) -> None:
     store, project, run = make_context_ready_mr_run(tmp_path)
     fix_project = project.model_copy(
         update={"action_policy": ProjectActionPolicy(auto_create_fix_mr=True)}
@@ -767,57 +738,23 @@ def test_reporter_creates_fix_mr_when_policy_allows(tmp_path: Path) -> None:
         triage_run=reported_run,
     )
 
-    assert reported_run.status == "monitoring"
+    assert reported_run.status == "posted"
     assert replayed_run == reported_run
-    assert reported_run.fix_merge_request_iid == 44
+    assert reported_run.fix_merge_request_iid is None
     assert reported_run.action_plan is not None
-    assert reported_run.action_plan.action == "create_fix_mr"
-    assert reported_run.action_plan.requires_fixer_agent is True
-    assert reported_run.gitlab_note_ids == [9001, 9002]
-    assert fixer.calls == [{"pipeline_id": run.pipeline_id}]
-    assert fix_mr_client.commit_calls == [
-        {
-            "project_id": project.gitlab_project_id,
-            "source_branch": "codex-fix/pipeline-1001-abc123",
-            "target_branch": run.ref,
-            "project_token": "project-token",
-        }
-    ]
-    assert fix_mr_client.mr_calls == [
-        {
-            "project_id": project.gitlab_project_id,
-            "source_branch": "codex-fix/pipeline-1001-abc123",
-            "target_branch": run.ref,
-            "project_token": "project-token",
-        }
-    ]
-    assert fix_mr_client.commit_calls[0]["source_branch"] != run.ref
-    assert len(note_client.calls) == 2
-    action_note = cast(str, note_client.calls[1]["body"])
-    assert "Codex Pipeline Triage Action" in action_note
-    assert "create_fix_mr" in action_note
-    assert "codex-fix/pipeline-1001-abc123" in action_note
-    assert "44" in action_note
-    assert "project-token" not in action_note
+    assert reported_run.action_plan.action == "recommend_only"
+    assert "human action" in reported_run.action_plan.reason
+    assert reported_run.action_plan.requires_fixer_agent is False
+    assert reported_run.gitlab_note_ids == [9001]
+    assert not fixer.calls
+    assert not fix_mr_client.commit_calls
+    assert not fix_mr_client.mr_calls
+    assert len(note_client.calls) == 1
     action_logs = store.list_action_logs_for_run(run.id)
-    action_counts = {
-        action: [log.action for log in action_logs].count(action)
-        for action in {log.action for log in action_logs}
-    }
-    assert action_counts == {
-        "post_mr_note": 2,
-        "create_commit": 1,
-        "create_merge_request": 1,
-    }
+    assert [action_log.action for action_log in action_logs] == ["post_mr_note"]
     assert all(log.status == "completed" for log in action_logs)
     monitors = store.list_pipeline_monitors_for_run(run.id)
-    assert len(monitors) == 1
-    assert monitors[0].status == "waiting"
-    assert monitors[0].expected_ref == "codex-fix/pipeline-1001-abc123"
-    assert monitors[0].expected_sha == "abc123commit"
-    assert monitors[0].expected_pipeline_id is None
-    assert len(fix_mr_client.commit_calls) == 1
-    assert len(fix_mr_client.mr_calls) == 1
+    assert not monitors
 
 
 # pylint: disable-next=too-many-locals
@@ -1104,18 +1041,7 @@ def test_fix_mr_blocked_by_default_project_policy(tmp_path: Path) -> None:
     assert not fix_mr_client.commit_calls
     assert not fix_mr_client.mr_calls
     action_logs = store.list_action_logs_for_run(run.id)
-    assert sorted(log.action for log in action_logs) == [
-        "create_merge_request",
-        "post_mr_note",
-    ]
-    skipped_log = next(
-        log for log in action_logs if log.action == "create_merge_request"
-    )
-    assert skipped_log.policy_decision == "blocked"
-    assert skipped_log.status == "skipped"
-    assert skipped_log.fallback_reason == (
-        "Fix MR blocked because project policy has auto_create_fix_mr disabled."
-    )
+    assert [log.action for log in action_logs] == ["post_mr_note"]
 
 
 def test_fix_mr_blocked_when_project_policy_is_recommend_only(
@@ -1160,14 +1086,7 @@ def test_fix_mr_blocked_when_project_policy_is_recommend_only(
     assert not fix_mr_client.commit_calls
     assert not fix_mr_client.mr_calls
     action_logs = store.list_action_logs_for_run(run.id)
-    skipped_log = next(
-        log for log in action_logs if log.action == "create_merge_request"
-    )
-    assert skipped_log.policy_decision == "blocked"
-    assert skipped_log.status == "skipped"
-    assert skipped_log.fallback_reason == (
-        "Fix MR blocked because project policy is recommend-only."
-    )
+    assert [log.action for log in action_logs] == ["post_mr_note"]
 
 
 def test_fix_mr_commit_failure_marks_run_failed(tmp_path: Path) -> None:
@@ -1178,11 +1097,14 @@ def test_fix_mr_commit_failure_marks_run_failed(tmp_path: Path) -> None:
     token_store = RecordingProjectTokenStore()
     token_store.tokens["secret-ref:1"] = "project-token"
     fix_mr_client = RecordingFixMrClient(commit_error="commit failed")
-    codex_adapter = RecordingCodexAdapter(
-        outcome=CodexTriageOutcome(
-            adapter_mode="codex",
-            fallback_reason=None,
-            triage_result=fix_mr_triage_result(),
+    triaged_run = store.update_triage_run(
+        run.model_copy(
+            update={
+                "status": "posted",
+                "triage_json": fix_mr_triage_result(),
+                "fallback_reason": None,
+                "gitlab_note_ids": [9001],
+            }
         )
     )
 
@@ -1192,9 +1114,7 @@ def test_fix_mr_commit_failure_marks_run_failed(tmp_path: Path) -> None:
         persistence_store=store,
         fixer=RecordingFixer(),
         fix_mr_client=fix_mr_client,
-        triage_mode=PIPELINE_TRIAGE_MODE_CODEX,
-        codex_adapter=codex_adapter,
-    ).report_for_run(connected_project=fix_project, triage_run=run)
+    ).create_fix_mr_for_run(connected_project=fix_project, triage_run=triaged_run)
 
     assert failed_run.status == "failed"
     assert failed_run.fallback_reason == "Fix commit creation failed."
@@ -1214,11 +1134,14 @@ def test_fix_mr_create_failure_marks_run_failed_after_commit(tmp_path: Path) -> 
     token_store = RecordingProjectTokenStore()
     token_store.tokens["secret-ref:1"] = "project-token"
     fix_mr_client = RecordingFixMrClient(mr_error="MR failed")
-    codex_adapter = RecordingCodexAdapter(
-        outcome=CodexTriageOutcome(
-            adapter_mode="codex",
-            fallback_reason=None,
-            triage_result=fix_mr_triage_result(),
+    triaged_run = store.update_triage_run(
+        run.model_copy(
+            update={
+                "status": "posted",
+                "triage_json": fix_mr_triage_result(),
+                "fallback_reason": None,
+                "gitlab_note_ids": [9001],
+            }
         )
     )
 
@@ -1228,9 +1151,7 @@ def test_fix_mr_create_failure_marks_run_failed_after_commit(tmp_path: Path) -> 
         persistence_store=store,
         fixer=RecordingFixer(),
         fix_mr_client=fix_mr_client,
-        triage_mode=PIPELINE_TRIAGE_MODE_CODEX,
-        codex_adapter=codex_adapter,
-    ).report_for_run(connected_project=fix_project, triage_run=run)
+    ).create_fix_mr_for_run(connected_project=fix_project, triage_run=triaged_run)
 
     assert failed_run.status == "failed"
     assert failed_run.fallback_reason == "Fix merge request creation failed."
@@ -1832,9 +1753,13 @@ def make_monitoring_fix_mr_run(
             )
         ),
     )
-    monitoring_run = reporter.report_for_run(
+    reported_run = reporter.report_for_run(
         connected_project=fix_project,
         triage_run=run,
+    )
+    monitoring_run = reporter.create_fix_mr_for_run(
+        connected_project=fix_project,
+        triage_run=reported_run,
     )
     return store, fix_project, reporter, note_client, monitoring_run
 

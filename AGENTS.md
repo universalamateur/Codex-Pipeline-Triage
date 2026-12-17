@@ -9,9 +9,11 @@ Read these before implementing:
 1. [SPEC.md](SPEC.md)
 2. [SPIKES.md](SPIKES.md)
 3. [DEMO-STATE.md](DEMO-STATE.md)
+4. [ROADMAP.md](ROADMAP.md)
 5. [ADR-0001-runtime-stack.md](ADR-0001-runtime-stack.md)
-5. [README.md](README.md)
-7. Local-only `.local/HANDOFF.md` if present on Falko's workstation.
+6. [README.md](README.md)
+7. Local-only `.local/HANDOFF.md` and `.local/START-PROMPTS.md` if present on
+   Falko's workstation.
 
 The planning dossier in the personal zettelkasten is upstream context, not runtime source. In this repo, `SPEC.md` is the implementation contract.
 
@@ -26,7 +28,9 @@ The planning dossier in the personal zettelkasten is upstream context, not runti
 - Do not use a user's OAuth token for pipeline triage write-back in v1. Use per-project bot/project tokens stored server-side.
 - Codex must run server-side only. Never import or expose the Codex SDK in browser/client code.
 - Codex never directly mutates GitLab. All GitLab side effects go through deterministic executor code after schema validation and project-policy checks.
-- Default behavior is conservative and V1 is report-only: report findings and create/reuse issues. Retry and fix MR creation are opt-in later policy actions. Never auto-merge.
+- Default behavior is conservative: webhook-triggered triage reports findings.
+  Controlled mutations require an explicit authenticated human action and
+  project policy approval. Never auto-merge.
 
 ## Implementation Bias
 
@@ -64,7 +68,8 @@ Do not proceed from one spike to the next until:
 3. Falko has manually tested the spike or explicitly allowed the manual gate to be skipped.
 4. Required fixes have been incorporated or explicitly deferred.
 
-The next spike is currently `1.1 - Framework Decision And Skeleton`.
+The recorded demo cut is awaiting external OpenAI review. After that review,
+resume from [ROADMAP.md](ROADMAP.md) instead of starting another spike blindly.
 
 ## Verification Expectations
 
@@ -79,6 +84,7 @@ Before claiming a step is done:
 
 ## Team Prompts
 
+Use local-only `.local/START-PROMPTS.md` when launching, if present:
 
 - the dev team for one spike.
 - the pair code reviewer team for one completed spike.

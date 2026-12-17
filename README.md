@@ -10,7 +10,7 @@ This repository is the implementation home for Codex Pipeline Triage. "Pipeline 
 
 ## Current State
 
-Status: demo-ready submission cut.
+Status: recorded demo cut; external review pending.
 
 The app now demonstrates the full failed-pipeline triage loop: GitLab login and
 group authorization, connected project setup, Pipeline Hook intake, server-side
@@ -23,15 +23,16 @@ Implemented:
 - FastAPI app with health endpoint, GitLab OAuth login/logout, session cookies,
   and GitLab group authorization.
 - Connected project form, project-token validation, group-boundary check, and
-  server-side token storage boundary.
+  local-demo server-side token boundary.
 - Webhook setup page with one-time webhook secret display and stored secret hash.
 - GitLab Pipeline Hook intake with webhook-token verification, project matching,
   classification, duplicate handling, and Job Hook ignore behavior.
 - Bounded/redacted GitLab context builder for jobs, failed traces, and diffs.
 - Server-side Codex adapter path with timeout, read-only/no-approval controls,
   Pydantic validation, and visible mock fallback.
-- MR notes, branch issue reporting, retry action, fix MR creation, and follow-up
-  monitor status notes behind deterministic GitLab executor/client boundaries.
+- MR notes, branch issue reporting, manual fix MR creation, follow-up monitor
+  status notes, and reviewed retry executor groundwork behind deterministic
+  GitLab executor/client boundaries.
 - SQLite persistence for connected projects, triage runs, action logs, and
   monitor records.
 - Minimal app UI for connected projects, webhook setup, run history, and run
@@ -117,7 +118,9 @@ policy checks.
 - Prefer the GitLab CLI (`glab`) as the deterministic GitLab API executor surface.
 - Use the OpenAI **Codex SDK** server-side for triage.
 - Do not let Codex directly mutate GitLab. GitLab side effects happen only in deterministic executor code.
-- Default project policy is conservative: report findings and create/reuse issues. Retry and fix MR creation are opt-in later actions.
+- Default project policy is conservative: report findings and create/reuse
+  issues. Controlled fix MR creation requires an explicit authenticated human
+  action. Confidence alone is never enough to mutate GitLab.
 
 ## Behavior
 
@@ -128,8 +131,8 @@ When a failed pipeline belongs to a merge request:
 1. Analyze the failed pipeline.
 2. Post findings to the existing MR.
 3. Persist the triage run and audit record.
-4. If policy allows it, retry a safe transient failure or create a bot-branch
-   fix MR.
+4. If policy allows it, an authenticated user can click the run-detail
+   `Create bot fix MR` button to create a bot-branch fix MR.
 5. If a fix MR is created, persist a follow-up monitor and post the later
    pipeline result back to the original MR.
 
@@ -140,7 +143,7 @@ When a failed pipeline is not attached to an MR:
 1. Create or reuse a GitLab issue for the failed pipeline.
 2. Post findings to the issue.
 3. Persist the triage run and audit record.
-4. Controlled retry and fix MR actions remain policy-gated and deterministic.
+4. The branch issue workflow ends after reporting. The manual fix MR action is available on eligible MR runs.
 
 ## Demo Fit
 
@@ -162,6 +165,7 @@ This is intended to satisfy the OpenAI Codex demo-app requirement:
 - [SPIKES.md](SPIKES.md) - iterative stage/spike plan with handoff gates.
 - [DEMO-STATE.md](DEMO-STATE.md) - demo scenario, recording plan, and current state.
 - [DEMO-SCRIPT.md](DEMO-SCRIPT.md) - five-minute Loom runbook and demo checklist.
+- [ROADMAP.md](ROADMAP.md) - post-review development roadmap.
 - [AGENTS.md](AGENTS.md) - instructions for agents and developers working in this repo.
 - [ADR-0001-runtime-stack.md](ADR-0001-runtime-stack.md) - current runtime stack decision.
 
@@ -227,13 +231,23 @@ PIPELINE_TRIAGE_CODEX_BIN=
 TRIAGE_DATA_FILE=.local/triage.sqlite
 ```
 
-Connected project tokens and webhook secrets are created through the app and stored server-side. They must never be exposed to the browser or logs. The `glab` wrapper must run non-interactively with a controlled token/config boundary, not with a developer's ambient personal session.
+Connected project tokens and webhook secrets are created through the app and
+kept behind a server-side boundary. In the recorded demo cut, project tokens are
+held in a local in-memory secret store, so connected project metadata and run
+history persist, but token-backed GitLab reads/writes require the same running
+process or reconnecting the project after restart. Restart-safe encrypted or
+external secret storage is tracked in [ROADMAP.md](ROADMAP.md). Never echo
+project tokens or log secrets. The authorized setup page displays the webhook
+secret once so the user can configure GitLab. The `glab` wrapper
+must run non-interactively with a controlled token/config boundary, not with a
+developer's ambient personal session.
 
 ## Demo Readiness
 
-The repo has passed the manual gates through Spike 8.1, including the failed
-follow-up monitor path for a bot fix MR. Spike 8.2 adds the recording script,
-run-detail polish, and final doc cleanup before the final review.
+The demo has been recorded from the current app cut. The repo has passed the
+manual gates through the follow-up monitor path for a bot fix MR, and Spike 8.2
+added the recording script, run-detail polish, and final doc cleanup. External
+OpenAI review is pending.
 
 Use [DEMO-SCRIPT.md](DEMO-SCRIPT.md) for the five-minute dry run. Keep all
 tokens, webhook secrets, OAuth callback values, cookies, Cloudflare tunnel URLs,
@@ -259,6 +273,7 @@ handoffs in `.local/`.
 
 ## Next Build Step
 
-Finish **Spike 8.2 - Demo Hardening** review and manual dry run. Do not add new
-GitLab side effects, auto-merge, new Codex action behavior, or monitoring
-expansion during the demo polish pass.
+Wait for OpenAI demo review feedback, then resume development from
+[ROADMAP.md](ROADMAP.md). Keep the current demo-safe default: webhook-triggered
+triage reports findings, and controlled mutations require an explicit human
+action. Do not add auto-merge or confidence-only direct actioning.

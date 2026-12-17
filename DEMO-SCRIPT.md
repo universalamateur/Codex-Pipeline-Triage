@@ -105,5 +105,5 @@ PYLINTHOME=/private/tmp/codex-pipeline-triage-pylint .venv/bin/python -m pylint 
 Final line:
 
 > This demo shows a real Codex SDK triage path inside a GitLab workflow, with
-> every GitLab mutation kept behind schema validation, project policy, and
-> deterministic executor code.
+> every GitLab mutation kept behind schema validation, project policy,
+> deterministic executor code, and explicit human action for controlled fixes.

@@ -4,7 +4,7 @@
 
 ## Current Repo State
 
-The repo is in Spike 8.2 demo-hardening stage.
+The repo is in the recorded demo cut. External OpenAI review is pending.
 
 Implemented:
 
@@ -14,10 +14,21 @@ Implemented:
 - GitLab Pipeline Hook intake, classification, duplicate handling, and Job Hook ignore behavior.
 - Bounded/redacted context builder for jobs, traces, and diffs.
 - Server-side Codex Python SDK adapter with timeout, read-only controls, Pydantic validation, and visible fallback.
-- MR note reporting, branch issue reporting, retry action, fix MR creation, and follow-up monitor result notes through deterministic GitLab executor/client code.
+- MR note reporting, branch issue reporting, manual fix MR creation, follow-up
+  monitor result notes, and reviewed retry executor groundwork through
+  deterministic GitLab executor/client code.
 - SQLite persistence for projects, runs, action logs, and monitor records.
 - Run history and run detail pages for demo inspection.
 - Focused and full automated test coverage through Spike 8.2.
+
+Local demo limitation:
+
+- Connected project metadata, run history, action logs, and monitor rows persist.
+- Project-token material currently lives in the local in-memory server-side
+  secret boundary, so token-backed GitLab reads/writes require the same running
+  process or reconnecting the project after restart.
+- Restart-safe encrypted or external secret storage is tracked in
+  [ROADMAP.md](ROADMAP.md) for post-review development.
 
 Out of scope for this demo cut:
 
@@ -157,11 +168,13 @@ and monitors report the follow-up result. Never imply auto-merge.
 - [x] Codex SDK path runs in real mode at least once before recording.
 - [x] Mock mode remains deterministic for tests.
 - [x] MR receives exactly one readable report for the initial demo failure.
-- [x] Controlled retry/fix MR actions are policy-gated and disabled unless explicitly enabled.
+- [x] Controlled fix MR actions are policy-gated and require explicit human action.
 - [x] Follow-up monitor failure path has passed manual gate.
 - [x] App run history persists after restart.
+- [ ] Project-token-backed GitLab reads/writes survive restart. Post-review
+  roadmap item.
 - [x] Tests pass.
-- [ ] Final Loom dry run fits under five minutes.
+- [x] Final Loom recording completed.
 
 ## Iterative Delivery State
 
@@ -174,13 +187,13 @@ dev spike -> reviewer handoff -> Falko manual test -> fix/accept -> next spike
 Current stage:
 
 ```text
-Stage 8 - Monitoring And Demo Polish
+Recorded demo cut; external OpenAI review pending
 ```
 
-Next spike:
+Next build step:
 
 ```text
-Spike 8.2 - Demo Hardening
+Wait for OpenAI review, then resume from ROADMAP.md
 ```
 
 Use [DEMO-SCRIPT.md](DEMO-SCRIPT.md) for the five-minute recording path and
@@ -191,5 +204,5 @@ keep manual-test evidence in `.local/`.
 - "Pipeline events are the root trigger because the app reasons at pipeline level, not job level."
 - "GitLab login proves identity; configured GitLab group membership decides app access."
 - "Codex proposes analysis and actions; deterministic code executes only allowed GitLab actions."
-- "The default path is reporting. Retry and fix MRs are explicit project-policy upgrades."
+- "The default path is reporting. Fix MRs require an explicit human action in the app."
 - "Every result is reported back into GitLab and stored in the app."
